@@ -1845,3 +1845,73 @@ TEST_CASE("Triangle limits follow the games' triangle counts", "[NifFile]") {
 	REQUIRE(limit(NiVersion::getFO76()) == std::numeric_limits<uint32_t>::max());
 	REQUIRE(limit(NiVersion::getSF()) == std::numeric_limits<uint32_t>::max());
 }
+
+// A reading stream over raw block bytes, for blocks synced on their own
+struct BlockReader {
+	NiHeader header;
+	std::istringstream input;
+	NiIStream istream;
+	NiStreamReversible stream;
+
+	BlockReader(const NiVersion& version, std::string bytes)
+		: input(std::move(bytes), std::ios::binary)
+		, istream(&input, &header)
+		, stream(&istream, nullptr, NiStreamReversible::Mode::Reading) {
+		header.SetVersion(version);
+	}
+};
+
+template<typename T>
+static void AppendBytes(std::string& bytes, const T& value) {
+	bytes.append(reinterpret_cast<const char*>(&value), sizeof(T));
+}
+
+TEST_CASE("Counts larger than the data left in the stream are rejected", "[NifFile][Robustness]") {
+	BlockReader reader(NiVersion::getSSE(), std::string(10, '\0'));
+	REQUIRE(reader.istream.remaining() == 10);
+
+	CHECK_NOTHROW(reader.stream.CheckCount(5, 2));
+	CHECK_THROWS_AS(reader.stream.CheckCount(6, 2), std::length_error);
+	CHECK_NOTHROW(reader.stream.CheckCount(0, 1000));
+
+	uint32_t value = 0;
+	reader.stream.Sync(value);
+	CHECK(reader.istream.remaining() == 6);
+	CHECK_THROWS_AS(reader.stream.CheckCount(7, 1), std::length_error);
+
+	// Writing isn't checked
+	NiHeader header;
+	header.SetVersion(NiVersion::getSSE());
+	std::ostringstream output;
+	NiOStream ostream(&output, &header);
+	NiStreamReversible writer(nullptr, &ostream, NiStreamReversible::Mode::Writing);
+	CHECK_NOTHROW(writer.CheckCount(std::numeric_limits<uint32_t>::max(), 1000));
+}
+
+TEST_CASE("Damaged skin data bone count throws instead of reserving memory", "[NifFile][Robustness]") {
+	// Skin transform, then a bone count no file could hold, and no bone data
+	std::string bytes(sizeof(Matrix3) + sizeof(Vector3) + sizeof(float), '\0');
+	AppendBytes(bytes, std::numeric_limits<uint32_t>::max());
+	AppendBytes(bytes, uint8_t(1)); // has vertex weights
+
+	BlockReader reader(NiVersion::getSK(), std::move(bytes));
+	NiSkinData skinData;
+	CHECK_THROWS_AS(skinData.Sync(reader.stream), std::length_error);
+}
+
+TEST_CASE("Damaged skin partition strip lengths throw instead of reserving memory", "[NifFile][Robustness]") {
+	// One partition claiming 65535 strips of 65535 indices each (8.6 GB), with the lengths but no strips
+	std::string bytes;
+	AppendBytes(bytes, uint32_t(1)); // partitions
+	for (uint16_t count : {uint16_t(0), uint16_t(0), uint16_t(0), uint16_t(0xFFFF), uint16_t(0)})
+		AppendBytes(bytes, count); // vertices, triangles, bones, strips, weights per vertex
+	AppendBytes(bytes, uint8_t(0)); // no vertex map
+	AppendBytes(bytes, uint8_t(0)); // no vertex weights
+	for (int i = 0; i < 0xFFFF; i++)
+		AppendBytes(bytes, uint16_t(0xFFFF)); // strip lengths
+	AppendBytes(bytes, uint8_t(1)); // has faces
+
+	BlockReader reader(NiVersion::getSK(), std::move(bytes));
+	NiSkinPartition skinPartition;
+	CHECK_THROWS_AS(skinPartition.Sync(reader.stream), std::length_error);
+}

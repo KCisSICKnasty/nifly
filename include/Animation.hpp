@@ -617,6 +617,7 @@ struct Morph {
 
 			if (numKeys > NIF_ARRAY_SIZE_LIMIT)
 				throw std::length_error("IO: Array size is too large.");
+			stream.CheckCount(numKeys, sizeof(float)); // each has its time
 
 			// The interpolation type is present even without any keys
 			stream.Sync(interpolation);

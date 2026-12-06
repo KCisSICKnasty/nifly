@@ -72,6 +72,8 @@ void NiString::Read(NiIStream& stream, const int szSize) {
 
 		if (bigSize > NIF_ARRAY_SIZE_LIMIT)
 			throw std::length_error("Read: String size is too high.");
+		if (static_cast<std::streamsize>(bigSize) > stream.remaining())
+			throw std::length_error("Read: String size is larger than the data left in the file.");
 
 		readSize = bigSize;
 	}
@@ -135,6 +137,8 @@ void NiStringRef::Read(NiIStream& stream) {
 
 		if (sz > NIF_ARRAY_SIZE_LIMIT)
 			throw std::length_error("Read: String size is too high.");
+		if (static_cast<std::streamsize>(sz) > stream.remaining())
+			throw std::length_error("Read: String size is larger than the data left in the file.");
 
 		if (sz < buf.size()) {
 			stream.read(buf.data(), sz);
@@ -708,7 +712,7 @@ void NiHeader::Get(NiIStream& stream) {
 	}
 	else if (version.File() >= V30_0_0_2) {
 		stream >> embedDataSize;
-		if (embedDataSize > NIF_ARRAY_SIZE_LIMIT)
+		if (embedDataSize > NIF_ARRAY_SIZE_LIMIT || static_cast<std::streamsize>(embedDataSize) > stream.remaining())
 			return; // Header remains invalid
 
 		embedData.resize(embedDataSize);
@@ -754,7 +758,7 @@ void NiHeader::Get(NiIStream& stream) {
 
 	if (version.File() >= NiVersion::ToFile(5, 0, 0, 6)) {
 		stream >> numGroups;
-		if (numGroups > NIF_ARRAY_SIZE_LIMIT)
+		if (numGroups > NIF_ARRAY_SIZE_LIMIT || static_cast<std::streamsize>(numGroups) > stream.remaining())
 			return; // Header remains invalid
 
 		groupSizes.resize(numGroups);

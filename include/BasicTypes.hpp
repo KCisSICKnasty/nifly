@@ -11,6 +11,7 @@ See the included GPLv3 LICENSE file
 
 #include <algorithm>
 #include <iostream>
+#include <limits>
 #include <map>
 #include <memory>
 #include <optional>
@@ -225,11 +226,34 @@ public:
 class NiIStream : public NiStreamBase {
 private:
 	std::istream* stream = nullptr;
+	std::streamoff endPos = -1; // end of the stream, -1 if it can't be determined
 
 public:
 	NiIStream(std::istream* s, NiHeaderBase* hdr)
 		: NiStreamBase(hdr)
-		, stream(s) {}
+		, stream(s) {
+		const std::streampos pos = s->tellg();
+		if (pos != std::streampos(-1)) {
+			s->seekg(0, std::ios::end);
+			const std::streampos end = s->tellg();
+			s->seekg(pos);
+			if (end != std::streampos(-1) && *s)
+				endPos = static_cast<std::streamoff>(end);
+			else
+				s->clear();
+		}
+	}
+
+	// Bytes left to read: 0 after a failed read, the maximum if the stream can't tell
+	std::streamsize remaining() {
+		if (endPos < 0)
+			return std::numeric_limits<std::streamsize>::max();
+		const std::streampos pos = stream->tellg();
+		if (pos == std::streampos(-1))
+			return 0;
+		const std::streamoff left = endPos - static_cast<std::streamoff>(pos);
+		return left > 0 ? left : 0;
+	}
 
 	void read(char* ptr, std::streamsize count) { stream->read(ptr, count); }
 	void ignore(std::streamsize count) { stream->ignore(count); }
@@ -335,6 +359,17 @@ public:
 			istream->read(ptr, count);
 		else
 			ostream->write(ptr, count);
+	}
+
+	// When reading: throws std::length_error if 'count' items of at least 'minItemSize' bytes each can't fit in
+	// what's left of the stream. For counts read from the file, before memory is reserved for them: a damaged count
+	// would otherwise reserve far more memory than the file could ever fill.
+	void CheckCount(uint64_t count, uint64_t minItemSize) {
+		if (mode != Mode::Reading || count == 0 || minItemSize == 0)
+			return;
+		const auto left = static_cast<uint64_t>(istream->remaining());
+		if (count > left / minItemSize)
+			throw std::length_error("IO: Array size is larger than the data left in the file.");
 	}
 
 	void SyncLine(char* ptr, std::streamsize count) {
@@ -684,6 +719,7 @@ public:
 			if (size > NIF_ARRAY_SIZE_LIMIT)
 				throw std::length_error("IO: Array size is too large.");
 		}
+		stream.CheckCount(size, 1);
 
 		Base::resize(size);
 
@@ -698,6 +734,7 @@ public:
 			if (sz > NIF_ARRAY_SIZE_LIMIT)
 				throw std::length_error("IO: Array size is too large.");
 		}
+		stream.CheckCount(sz, 1);
 
 		Base::resize(sz);
 
@@ -742,6 +779,7 @@ public:
 			if (size > NIF_ARRAY_SIZE_LIMIT)
 				throw std::length_error("IO: Array size is too large.");
 		}
+		stream.CheckCount(size, 1);
 
 		Base::resize(size);
 
@@ -789,6 +827,8 @@ public:
 			if (sz > NIF_ARRAY_SIZE_LIMIT)
 				throw std::length_error("IO: Array size is too large.");
 		}
+		if (static_cast<std::streamsize>(sz) > stream.remaining())
+			throw std::length_error("IO: Array size is larger than the data left in the file.");
 
 		Base::resize(sz);
 
@@ -834,6 +874,8 @@ public:
 			if (sz > NIF_ARRAY_SIZE_LIMIT)
 				throw std::length_error("IO: Array size is too large.");
 		}
+		if (static_cast<std::streamsize>(sz) > stream.remaining())
+			throw std::length_error("IO: Array size is larger than the data left in the file.");
 
 		Base::resize(sz);
 
@@ -951,6 +993,7 @@ public:
 
 		if (arraySize > NIF_ARRAY_SIZE_LIMIT)
 			throw std::length_error("IO: Array size is too large.");
+		stream.CheckCount(arraySize, sizeof(uint32_t)); // block indices
 
 		refs.resize(arraySize);
 
@@ -1398,6 +1441,7 @@ inline void UnionBV::Sync(NiStreamReversible& stream) {
 
 	if (numBV > NIF_ARRAY_SIZE_LIMIT)
 		throw std::length_error("IO: Array size is too large.");
+	stream.CheckCount(numBV, sizeof(uint32_t)); // each starts with its type
 
 	boundingVolumes.resize(numBV);
 	for (uint32_t i = 0; i < numBV; i++)

@@ -29,6 +29,8 @@ void NiSkinData::Sync(NiStreamReversible& stream) {
 	if (hasVertWeights > 1)
 		hasVertWeights = 1;
 
+	// Rotation, translation, scale, bounds and vertex count of each bone
+	stream.CheckCount(numBones, sizeof(Matrix3) + sizeof(Vector3) + sizeof(float) + sizeof(BoundingSphere) + sizeof(uint16_t));
 	bones.resize(numBones);
 	for (uint32_t i = 0; i < numBones; i++) {
 		auto& boneData = bones[i];
@@ -50,6 +52,7 @@ void NiSkinData::Sync(NiStreamReversible& stream) {
 			boneData.numVertices = numVerts;
 
 		if (hasVertWeights) {
+			stream.CheckCount(numVerts, sizeof(SkinWeight));
 			boneData.vertexWeights.resize(numVerts);
 
 			// Num Verts * 6 bytes (index + weight)
@@ -106,6 +109,8 @@ void NiSkinPartition::Sync(NiStreamReversible& stream) {
 	if (numPartitions > NIF_ARRAY_SIZE_LIMIT)
 		throw std::length_error("IO: Array size is too large.");
 
+	// Each partition has at least its five counts
+	stream.CheckCount(numPartitions, 5 * sizeof(uint16_t));
 	partitions.resize(numPartitions);
 
 	if (stream.GetVersion().User() >= 12 && stream.GetVersion().Stream() == 100) {
@@ -127,6 +132,7 @@ void NiSkinPartition::Sync(NiStreamReversible& stream) {
 				numVertices = dataSize / vertexSize;
 				if (numVertices > NIF_ARRAY_SIZE_LIMIT)
 					throw std::length_error("IO: Array size is too large.");
+				stream.CheckCount(numVertices, vertexSize);
 			}
 
 			vertData.resize(numVertices);
@@ -213,21 +219,25 @@ void NiSkinPartition::Sync(NiStreamReversible& stream) {
 		stream.Sync(partition.numStrips);
 		stream.Sync(partition.numWeightsPerVertex);
 
+		stream.CheckCount(partition.numBones, sizeof(uint16_t));
 		partition.bones.resize(partition.numBones);
 		stream.Sync((char*) partition.bones.data(), partition.numBones * sizeof(uint16_t));
 
 		stream.Sync(partition.hasVertexMap);
 		if (partition.hasVertexMap) {
+			stream.CheckCount(partition.numVertices, sizeof(uint16_t));
 			partition.vertexMap.resize(partition.numVertices);
 			stream.Sync((char*) partition.vertexMap.data(), partition.numVertices * sizeof(uint16_t));
 		}
 
 		stream.Sync(partition.hasVertexWeights);
 		if (partition.hasVertexWeights) {
+			stream.CheckCount(partition.numVertices, sizeof(VertexWeight));
 			partition.vertexWeights.resize(partition.numVertices);
 			stream.Sync((char*) partition.vertexWeights.data(), partition.numVertices * sizeof(VertexWeight));
 		}
 
+		stream.CheckCount(partition.numStrips, sizeof(uint16_t));
 		partition.stripLengths.resize(partition.numStrips);
 		stream.Sync((char*) partition.stripLengths.data(), partition.numStrips * sizeof(uint16_t));
 
@@ -235,18 +245,21 @@ void NiSkinPartition::Sync(NiStreamReversible& stream) {
 		if (partition.hasFaces) {
 			partition.strips.resize(partition.numStrips);
 			for (uint32_t i = 0; i < partition.numStrips; i++) {
+				stream.CheckCount(partition.stripLengths[i], sizeof(uint16_t));
 				partition.strips[i].resize(partition.stripLengths[i]);
 				stream.Sync((char*) partition.strips[i].data(), partition.stripLengths[i] * sizeof(uint16_t));
 			}
 		}
 
 		if (partition.numStrips == 0 && partition.hasFaces) {
+			stream.CheckCount(partition.numTriangles, sizeof(Triangle));
 			partition.triangles.resize(partition.numTriangles);
 			stream.Sync((char*) partition.triangles.data(), partition.numTriangles * sizeof(Triangle));
 		}
 
 		stream.Sync(partition.hasBoneIndices);
 		if (partition.hasBoneIndices) {
+			stream.CheckCount(partition.numVertices, sizeof(BoneIndices));
 			partition.boneIndices.resize(partition.numVertices);
 			stream.Sync((char*) partition.boneIndices.data(), partition.numVertices * sizeof(BoneIndices));
 		}
@@ -259,6 +272,7 @@ void NiSkinPartition::Sync(NiStreamReversible& stream) {
 		if (stream.GetVersion().User() >= 12 && stream.GetVersion().Stream() == 100) {
 			partition.vertexDesc.Sync(stream);
 
+			stream.CheckCount(partition.numTriangles, sizeof(Triangle));
 			partition.trueTriangles.resize(partition.numTriangles);
 			stream.Sync((char*) partition.trueTriangles.data(), partition.numTriangles * sizeof(Triangle));
 		}
